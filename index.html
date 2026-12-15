@@ -1,4 +1,39 @@
 <!DOCTYPE html>
+<!--
+=====================================================================
+সেটআপ (একবারই করতে হবে)
+1) Firebase Console → Authentication → Sign-in method → Email/Password চালু করুন।
+2) নিচের কোডে ADMIN_EMAIL এ আপনার অ্যাডমিন ইমেইল বসান, আর Authentication এ সেই ইমেইল দিয়ে একটি ইউজার বানান।
+3) Firestore → Rules এ এটা বসিয়ে Publish করুন (ADMIN_EMAIL এখানেও একই দিন):
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function admin() { return request.auth != null && request.auth.token.email == "admin@example.com"; }
+    function mine() { return request.auth != null && resource.data.uid == request.auth.uid; }
+    match /products/{id} { allow read: if true; allow write: if admin(); }
+    match /settings/{id} { allow read: if true; allow write: if admin(); }
+    match /submissions/{id} {
+      allow read: if admin() || mine();
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "credited"
+        && request.resource.data.price == get(/databases/$(db)/documents/products/$(request.resource.data.productId)).data.price;
+      allow update, delete: if admin();
+    }
+    match /withdrawals/{id} {
+      allow read: if admin() || mine();
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "pending"
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 50;
+      allow update, delete: if admin();
+    }
+  }
+}
+=====================================================================
+-->
 <html lang="bn">
 <head>
 <meta charset="UTF-8">
@@ -6,151 +41,232 @@
 <title>অ্যাকাউন্ট বিক্রি করুন, টাকা নিন</title>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root{--bg:#f2f5f9;--surface:#fff;--ink:#14213d;--muted:#5b6780;--line:#dbe2ec;--pink:#e2136e;--pink-d:#b80f58;--green:#0e9f6e;--red:#d93025;--amber:#b7791f}
+  :root{
+    --ink:#f4f6ff;--muted:#aab3d1;--line:rgba(255,255,255,.18);
+    --pink:#ff3d94;--pink2:#ff7ac0;--green:#2ee6a6;--red:#ff6b6b;--amber:#ffc857;
+    --glass:rgba(255,255,255,.08);--glass2:rgba(255,255,255,.14);
+  }
   *{box-sizing:border-box}
-  body{margin:0;font-family:"Hind Siliguri",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+  html{scroll-padding-top:80px}
+  body{margin:0;min-height:100vh;font-family:"Hind Siliguri",system-ui,sans-serif;color:var(--ink);line-height:1.6;
+    background:#0a0e22;overflow-x:hidden}
+  /* কাচের পেছনের রঙিন আলো */
+  body::before,body::after{content:"";position:fixed;z-index:-1;border-radius:50%;filter:blur(90px);opacity:.75;pointer-events:none}
+  body::before{width:520px;height:520px;background:#ff3d94;top:-140px;left:-120px;animation:drift 18s ease-in-out infinite alternate}
+  body::after{width:600px;height:600px;background:#3b5bff;bottom:-180px;right:-160px;animation:drift 22s ease-in-out infinite alternate-reverse}
+  @keyframes drift{to{transform:translate(60px,40px) scale(1.12)}}
+  @media(prefers-reduced-motion:reduce){body::before,body::after{animation:none}*{transition:none!important}}
   [hidden]{display:none!important}
-  .wrap{max-width:960px;margin:0 auto;padding:0 18px}
-  header.hero{background:var(--ink);color:#fff;padding:44px 0 56px}
-  header.hero h1{margin:0 0 8px;font-size:clamp(1.9rem,5vw,3rem);line-height:1.2}
-  header.hero p{margin:0;color:#c5cfe3;max-width:52ch}
-  main{margin-top:-28px;padding-bottom:50px}
-  h2{font-size:1.3rem;margin:0 0 14px}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
-  .product{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px;text-align:left;font:inherit;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:6px}
-  .product:hover,.product.sel{border-color:var(--pink)}
-  .product.sel{box-shadow:0 0 0 3px rgba(226,19,110,.15)}
-  .price{color:var(--pink);font-weight:700;font-size:1.5rem}
-  .panel,.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;margin-top:20px}
-  .card{margin-top:0;margin-bottom:14px}
-  .how{background:#fff7fb;border:1px solid #f6c5dc;border-radius:10px;padding:14px 16px;margin-bottom:16px;white-space:pre-wrap}
-  .how h3{margin:0 0 6px;font-size:1rem;color:var(--pink-d)}
+  .wrap{max-width:980px;margin:0 auto;padding:0 16px}
+  .glass{background:var(--glass);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);
+    border:1px solid var(--line);border-radius:20px;box-shadow:0 10px 36px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.25)}
+  .panel{padding:20px;margin-top:18px}
+  h2{font-size:1.25rem;margin:0 0 14px}
+  h3{margin:0 0 8px}
+  a{color:var(--pink2)}
+  /* নেভিগেশন */
+  .nav{position:sticky;top:10px;z-index:20;margin-top:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .logo{font-weight:700;font-size:1.1rem}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .chip{padding:6px 14px;border-radius:99px;background:var(--glass2);border:1px solid var(--line);font-weight:600}
+  .chip b{color:var(--green)}
+  /* ব্যানার */
+  .banner{margin-top:16px;min-height:170px;border-radius:22px;overflow:hidden;display:flex;align-items:flex-end;background-size:cover;background-position:center;border:1px solid var(--line);box-shadow:0 10px 36px rgba(0,0,0,.35)}
+  .banner .bt{width:100%;padding:22px 24px;background:linear-gradient(to top,rgba(5,8,24,.7),transparent)}
+  .banner h1{margin:0;font-size:clamp(1.5rem,4.5vw,2.4rem);line-height:1.25}
+  .banner p{margin:4px 0 0;color:#e6eaff}
+  /* ট্যাব */
+  .tabs{display:flex;gap:8px;margin-top:16px;overflow-x:auto;padding-bottom:2px}
+  .tab{font:inherit;font-weight:600;padding:9px 18px;border-radius:99px;border:1px solid var(--line);background:var(--glass);color:var(--ink);cursor:pointer;white-space:nowrap;backdrop-filter:blur(10px)}
+  .tab.on{background:linear-gradient(135deg,var(--pink),#9b5bff);border-color:transparent}
+  .badge{background:#fff;color:#b80f58;border-radius:99px;padding:0 8px;margin-left:6px;font-size:.82rem}
+  /* প্রোডাক্ট */
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+  .product{padding:18px;text-align:left;font:inherit;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:6px;transition:transform .15s,border-color .15s}
+  .product:hover{transform:translateY(-3px);border-color:var(--pink2)}
+  .product.sel{border-color:var(--pink);box-shadow:0 0 0 3px rgba(255,61,148,.25),0 10px 36px rgba(0,0,0,.35)}
+  .price{color:var(--green);font-weight:700;font-size:1.5rem}
+  .how{background:rgba(255,61,148,.1);border:1px solid rgba(255,122,192,.35);border-radius:14px;padding:12px 14px;margin-bottom:14px;white-space:pre-wrap}
+  .how h3{font-size:1rem;color:var(--pink2)}
+  /* ফর্ম */
   label{display:block;font-weight:600;margin:14px 0 6px}
-  input,textarea,select{width:100%;font:inherit;padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+  input,textarea,select{width:100%;font:inherit;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.08);color:var(--ink)}
+  select option{color:#14213d}
+  input::placeholder,textarea::placeholder{color:#8b94b5}
   textarea{min-height:110px;resize:vertical}
-  input:focus-visible,textarea:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid rgba(226,19,110,.35)}
+  input:focus-visible,textarea:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid rgba(255,122,192,.55)}
   .methods{display:flex;gap:10px}
   .methods label{margin:0;flex:1}
   .methods input{position:absolute;opacity:0;width:0}
-  .methods span{display:block;text-align:center;padding:12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
-  .methods input:checked + span{border-color:var(--pink);background:#fff0f7;color:var(--pink-d)}
-  .go{margin-top:20px;width:100%;font:inherit;font-weight:700;font-size:1.05rem;color:#fff;background:var(--pink);border:0;border-radius:10px;padding:14px;cursor:pointer}
+  .methods span{display:block;text-align:center;padding:12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--glass)}
+  .methods input:checked + span{border-color:var(--pink);background:rgba(255,61,148,.22)}
+  .go{margin-top:18px;width:100%;font:inherit;font-weight:700;font-size:1.05rem;color:#fff;background:linear-gradient(135deg,var(--pink),#9b5bff);border:0;border-radius:12px;padding:14px;cursor:pointer}
   .go:disabled{opacity:.6}
   .note{color:var(--muted);font-size:.9rem}
-  .msg{margin-top:14px;padding:12px 14px;border-radius:10px;display:none}
-  .msg.ok{display:block;background:#e7f8f1;color:#065f46}
-  .msg.err{display:block;background:#fdecea;color:#9b1c13}
-  .empty{color:var(--muted);padding:20px;background:var(--surface);border:1px dashed var(--line);border-radius:12px}
-  footer{text-align:center;padding:20px;font-size:.85rem;color:var(--muted)}
-  footer a{color:var(--muted)}
-  /* admin */
-  .bar{background:var(--ink);color:#fff}
-  .bar .wrap{display:flex;justify-content:space-between;align-items:center;padding:14px 18px}
-  .tabs{display:flex;gap:8px;margin:18px 0}
-  .tab{font:inherit;font-weight:600;padding:9px 18px;border-radius:99px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
-  .tab.on{background:var(--pink);border-color:var(--pink);color:#fff}
-  .badge{background:#fff;color:var(--pink);border-radius:99px;padding:0 8px;margin-left:6px;font-size:.85rem}
-  .btn{font:inherit;font-weight:600;border:0;border-radius:9px;padding:9px 16px;cursor:pointer;color:#fff;background:var(--pink)}
-  .btn.g{background:var(--green)} .btn.r{background:var(--red)} .btn.o{background:#fff;color:var(--ink);border:1px solid var(--line)}
-  .btn.sm{padding:5px 11px;font-size:.88rem}
-  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-  .two{display:grid;grid-template-columns:2fr 1fr;gap:12px}
-  @media(max-width:560px){.two{grid-template-columns:1fr}}
+  .msg{margin-top:14px;padding:12px 14px;border-radius:12px;display:none}
+  .msg.ok{display:block;background:rgba(46,230,166,.15);border:1px solid rgba(46,230,166,.4);color:#b9ffe5}
+  .msg.err{display:block;background:rgba(255,107,107,.15);border:1px solid rgba(255,107,107,.4);color:#ffd0d0}
+  .empty{color:var(--muted);padding:18px;border:1px dashed var(--line);border-radius:14px}
+  /* ব্যালেন্স */
+  .bal{padding:26px;text-align:center}
+  .bal .big{font-size:clamp(2.4rem,9vw,3.6rem);font-weight:700;color:var(--green);line-height:1.2}
+  .bar{height:14px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden;margin:16px 0 8px;border:1px solid var(--line)}
+  .bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--pink),var(--green));transition:width .8s cubic-bezier(.2,.8,.2,1)}
+  /* তালিকা */
   .item{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}
   .item:last-child{border:0}
   .tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:.82rem;font-weight:600}
-  .t-pending{background:#fff4d6;color:var(--amber)} .t-paid{background:#e7f8f1;color:#065f46} .t-rejected{background:#fdecea;color:#9b1c13} .t-off{background:#eceff4;color:var(--muted)}
+  .t-credited,.t-verified,.t-paid{background:rgba(46,230,166,.18);color:#8bffd3}
+  .t-pending{background:rgba(255,200,87,.2);color:var(--amber)}
+  .t-rejected{background:rgba(255,107,107,.2);color:#ffb0b0}
+  .t-off{background:rgba(255,255,255,.12);color:var(--muted)}
+  .plus{color:var(--green);font-weight:700}.minus{color:var(--red);font-weight:700}
+  /* বাটন */
+  .btn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;color:#fff;background:linear-gradient(135deg,var(--pink),#9b5bff)}
+  .btn.g{background:#12a37a}.btn.r{background:#d64545}
+  .btn.o{background:var(--glass2);border:1px solid var(--line)}
+  .btn.sm{padding:5px 11px;font-size:.88rem}
   .kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:10px 0}
   .kv span:nth-child(odd){color:var(--muted)}
-  .kv code{background:#f2f5f9;padding:1px 7px;border-radius:6px;word-break:break-all}
-  .login{max-width:380px;margin:12vh auto;padding:0 18px}
-  .err{color:var(--red);margin-top:10px}
+  .kv code{background:rgba(255,255,255,.12);padding:1px 7px;border-radius:6px;word-break:break-all}
+  .two{display:grid;grid-template-columns:2fr 1fr;gap:12px}
+  @media(max-width:560px){.two{grid-template-columns:1fr}}
+  .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;margin-top:6px}
+  .sw{height:64px;border-radius:12px;border:2px solid transparent;cursor:pointer;font:inherit;color:#fff;font-weight:600;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+  .sw.on{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.3)}
+  .auth{max-width:420px;margin:18px auto 0}
+  footer{text-align:center;padding:26px;font-size:.85rem;color:var(--muted)}
 </style>
 </head>
 <body>
+<div class="wrap">
 
-<!-- ================= কাস্টমারের পেজ ================= -->
-<div id="site">
-  <header class="hero"><div class="wrap">
-    <h1>আপনার অ্যাকাউন্ট দিন,<br>বিকাশ/নগদে টাকা নিন</h1>
-    <p>তালিকা থেকে অ্যাকাউন্টের ধরন বেছে নিন, নিয়ম অনুযায়ী অ্যাকাউন্ট বানিয়ে আইডি-পাসওয়ার্ড জমা দিন।</p>
-  </div></header>
+  <!-- নেভিগেশন -->
+  <nav class="nav glass">
+    <span class="logo" id="logo">অ্যাকাউন্ট বিক্রি করুন</span>
+    <div class="row">
+      <span class="chip" id="balChip" hidden>ব্যালেন্স: <b id="balChipV">৳ ০</b></span>
+      <button class="btn o sm" id="loginBtn">লগইন</button>
+      <button class="btn o sm" id="logoutBtn" hidden>লগআউট</button>
+    </div>
+  </nav>
 
-  <main class="wrap">
-    <section>
-      <h2>কোন অ্যাকাউন্ট কেনা হচ্ছে</h2>
-      <div id="list" class="grid"><div class="empty">লোড হচ্ছে…</div></div>
-    </section>
+  <!-- ব্যানার (অ্যাডমিন থেকে নিয়ন্ত্রিত) -->
+  <div class="banner" id="banner" hidden><div class="bt"><h1 id="bTitle"></h1><p id="bSub"></p></div></div>
 
-    <section id="formBox" class="panel" hidden>
-      <h2 id="fTitle"></h2>
-      <div class="how"><h3>অ্যাকাউন্ট বানানোর নিয়ম</h3><div id="fHow"></div></div>
-      <form id="f" autocomplete="off">
-        <label for="aid">অ্যাকাউন্টের আইডি (ইমেইল/ইউজারনেম/নম্বর)</label>
-        <input id="aid" type="text" required maxlength="200">
-        <label for="apw">অ্যাকাউন্টের পাসওয়ার্ড</label>
-        <input id="apw" type="text" required maxlength="200">
-        <label>টাকা পাবেন যে মাধ্যমে</label>
-        <div class="methods">
-          <label><input type="radio" name="m" value="bKash" checked><span>বিকাশ</span></label>
-          <label><input type="radio" name="m" value="Nagad"><span>নগদ</span></label>
-        </div>
-        <label for="num">বিকাশ/নগদ নম্বর</label>
-        <input id="num" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" required maxlength="11">
-        <button class="go" id="btn" type="submit">জমা দিন</button>
-        <p class="note">জমা দেওয়ার পর যাচাই করে আপনার নম্বরে টাকা পাঠানো হবে।</p>
-        <div id="msg" class="msg" role="status"></div>
-      </form>
-    </section>
-  </main>
-  <footer>© আপনার ওয়েবসাইটের নাম · <a href="#admin">অ্যাডমিন</a></footer>
-</div>
-
-<!-- ================= অ্যাডমিন: লগইন ================= -->
-<div id="loginBox" class="login" hidden>
-  <div class="card">
-    <h2 style="margin-top:0">অ্যাডমিন লগইন</h2>
-    <form id="lf">
-      <label for="em">ইমেইল</label><input id="em" type="email" required autocomplete="username">
-      <label for="pw">পাসওয়ার্ড</label><input id="pw" type="password" required autocomplete="current-password">
-      <button class="go" type="submit">লগইন</button>
-      <div id="lerr" class="err"></div>
-      <p class="note"><a href="#">← ওয়েবসাইটে ফিরুন</a></p>
-    </form>
-  </div>
-</div>
-
-<!-- ================= অ্যাডমিন: প্যানেল ================= -->
-<div id="admin" hidden>
-  <div class="bar"><div class="wrap"><b>অ্যাডমিন প্যানেল</b>
-    <div class="row"><a class="btn o sm" href="#" style="text-decoration:none">ওয়েবসাইট</a><button class="btn o sm" id="out">লগআউট</button></div>
-  </div></div>
-  <div class="wrap">
-    <div class="tabs">
-      <button class="tab on" data-t="orders">জমা আসা অ্যাকাউন্ট<span class="badge" id="pc">0</span></button>
-      <button class="tab" data-t="products">অ্যাকাউন্টের ধরন</button>
+  <!-- ================= কাস্টমার ================= -->
+  <div id="site">
+    <div class="tabs" id="ctabs">
+      <button class="tab on" data-p="sell">অ্যাকাউন্ট বিক্রি</button>
+      <button class="tab" data-p="bal">ব্যালেন্স</button>
+      <button class="tab" data-p="wd">উইথড্র</button>
+      <button class="tab" data-p="his">ইতিহাস</button>
     </div>
 
-    <section id="orders">
-      <div style="margin-bottom:14px;max-width:240px">
-        <select id="flt">
-          <option value="pending">পেন্ডিং</option><option value="paid">টাকা দেওয়া হয়েছে</option>
-          <option value="rejected">বাতিল</option><option value="all">সব</option>
-        </select>
-      </div>
-      <div id="olist"></div>
+    <!-- লগইন / রেজিস্টার -->
+    <section id="authBox" class="glass panel auth" hidden>
+      <h2 id="authTitle">লগইন করুন</h2>
+      <form id="af">
+        <label for="aem">ইমেইল</label><input id="aem" type="email" required autocomplete="username">
+        <label for="apass">পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="apass" type="password" required minlength="6" autocomplete="current-password">
+        <button class="go" id="abtn" type="submit">লগইন</button>
+        <div id="amsg" class="msg"></div>
+        <p class="note"><a href="#" id="switchAuth">নতুন অ্যাকাউন্ট খুলুন</a></p>
+      </form>
     </section>
 
-    <section id="products" hidden>
-      <div class="card">
-        <h3 style="margin-top:0" id="pfTitle">নতুন অ্যাকাউন্টের ধরন যোগ করুন</h3>
+    <!-- বিক্রি -->
+    <div id="p-sell">
+      <section class="glass panel">
+        <h2>কোন অ্যাকাউন্ট কেনা হচ্ছে</h2>
+        <div id="list" class="grid"><div class="empty">লোড হচ্ছে…</div></div>
+      </section>
+      <section id="formBox" class="glass panel" hidden>
+        <h2 id="fTitle"></h2>
+        <div class="how"><h3>অ্যাকাউন্ট বানানোর নিয়ম</h3><div id="fHow"></div></div>
+        <form id="f" autocomplete="off">
+          <label for="aid">অ্যাকাউন্টের আইডি (ইমেইল/ইউজারনেম/নম্বর)</label>
+          <input id="aid" type="text" required maxlength="200">
+          <label for="apw">অ্যাকাউন্টের পাসওয়ার্ড</label>
+          <input id="apw" type="text" required maxlength="200">
+          <button class="go" id="btn" type="submit">জমা দিন</button>
+          <p class="note">জমা দিলেই দাম আপনার ব্যালেন্সে যোগ হয়ে যাবে। ভুল বা অকেজো অ্যাকাউন্ট হলে যাচাইয়ের পর বাতিল করে ব্যালেন্স কেটে নেওয়া হবে।</p>
+          <div id="msg" class="msg" role="status"></div>
+        </form>
+      </section>
+    </div>
+
+    <!-- ব্যালেন্স -->
+    <section id="p-bal" class="glass panel bal" hidden>
+      <div class="note">আপনার ব্যালেন্স</div>
+      <div class="big" id="balBig">৳ ০</div>
+      <div class="bar"><i id="balBar"></i></div>
+      <div class="note" id="balHint"></div>
+      <div class="row" style="justify-content:center;margin-top:16px">
+        <button class="btn" id="toWd">উইথড্র করুন</button>
+        <button class="btn o" id="toSell">আরও অ্যাকাউন্ট দিন</button>
+      </div>
+    </section>
+
+    <!-- উইথড্র -->
+    <section id="p-wd" class="glass panel" hidden>
+      <h2>উইথড্র</h2>
+      <p class="note">উপলব্ধ ব্যালেন্স: <b id="wdBal">৳ ০</b> · সর্বনিম্ন <span id="wdMin"></span></p>
+      <form id="wf">
+        <label for="wamt">কত টাকা তুলবেন (৳)</label>
+        <input id="wamt" type="number" min="1" step="1" required>
+        <label>টাকা পাবেন যে মাধ্যমে</label>
+        <div class="methods">
+          <label><input type="radio" name="wm" value="bKash" checked><span>বিকাশ</span></label>
+          <label><input type="radio" name="wm" value="Nagad"><span>নগদ</span></label>
+        </div>
+        <label for="wnum">বিকাশ/নগদ নম্বর</label>
+        <input id="wnum" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" required maxlength="11">
+        <button class="go" id="wbtn" type="submit">উইথড্র রিকোয়েস্ট দিন</button>
+        <div id="wmsg" class="msg" role="status"></div>
+      </form>
+    </section>
+
+    <!-- ইতিহাস -->
+    <section id="p-his" class="glass panel" hidden>
+      <h2>লেনদেনের ইতিহাস</h2>
+      <div id="hlist"></div>
+    </section>
+  </div>
+
+  <!-- ================= অ্যাডমিন ================= -->
+  <div id="admin" hidden>
+    <div class="tabs" id="atabs">
+      <button class="tab on" data-t="subs">জমা অ্যাকাউন্ট</button>
+      <button class="tab" data-t="wds">উইথড্র রিকোয়েস্ট<span class="badge" id="wc">0</span></button>
+      <button class="tab" data-t="products">অ্যাকাউন্টের ধরন</button>
+      <button class="tab" data-t="banner">ব্যানার</button>
+    </div>
+
+    <section id="a-subs" class="glass panel">
+      <div style="max-width:240px;margin-bottom:12px">
+        <select id="sflt"><option value="all">সব</option><option value="credited">ব্যালেন্সে যোগ হয়েছে</option><option value="verified">যাচাই হয়েছে</option><option value="rejected">বাতিল</option></select>
+      </div>
+      <div id="slist"></div>
+    </section>
+
+    <section id="a-wds" class="glass panel" hidden>
+      <div style="max-width:240px;margin-bottom:12px">
+        <select id="wflt"><option value="pending">পেন্ডিং</option><option value="paid">টাকা দেওয়া হয়েছে</option><option value="rejected">বাতিল</option><option value="all">সব</option></select>
+      </div>
+      <div id="wlist"></div>
+    </section>
+
+    <section id="a-products" hidden>
+      <div class="glass panel">
+        <h3 id="pfTitle">নতুন অ্যাকাউন্টের ধরন যোগ করুন</h3>
         <form id="pf">
           <div class="two">
             <div><label for="pn">নাম (যেমন: Gmail, Facebook)</label><input id="pn" required maxlength="80"></div>
             <div><label for="pp">দাম (৳)</label><input id="pp" type="number" min="0" step="1" required></div>
           </div>
           <label for="pi">অ্যাকাউন্ট কীভাবে বানাতে হবে (কাস্টমার এটা দেখবে)</label>
-          <textarea id="pi" maxlength="3000" placeholder="১. নতুন ইমেইল দিয়ে খুলতে হবে&#10;২. ফোন নম্বর ভেরিফাই থাকতে হবে"></textarea>
+          <textarea id="pi" maxlength="3000"></textarea>
           <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input id="pa" type="checkbox" checked style="width:auto"> চালু (কাস্টমার দেখতে পাবে)</label>
           <div class="row" style="margin-top:14px">
             <button class="btn" type="submit" id="psave">যোগ করুন</button>
@@ -158,17 +274,35 @@
           </div>
         </form>
       </div>
-      <div class="card" id="plist"></div>
+      <div class="glass panel" id="plist"></div>
+    </section>
+
+    <section id="a-banner" class="glass panel" hidden>
+      <h2>ওয়েবসাইটের ব্যানার</h2>
+      <div class="banner" id="bPrev" style="margin-top:0"><div class="bt"><h1 id="bpT"></h1><p id="bpS"></p></div></div>
+      <form id="bf">
+        <label>ব্যানার সিলেক্ট করুন</label>
+        <div class="swatches" id="swatches"></div>
+        <label for="bimg">অথবা নিজের ছবির লিংক (https://…)</label>
+        <input id="bimg" type="url" placeholder="https://example.com/banner.jpg">
+        <p class="note">ছবির লিংক দিলে সেটাই ব্যানার হবে। খালি রাখলে ওপরের রঙ ব্যবহার হবে।</p>
+        <label for="btt">ব্যানারের শিরোনাম</label><input id="btt" maxlength="100">
+        <label for="bst">ব্যানারের ছোট লেখা</label><input id="bst" maxlength="160">
+        <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input id="ben" type="checkbox" checked style="width:auto"> ব্যানার চালু</label>
+        <button class="go" type="submit">ব্যানার সেভ করুন</button>
+        <div id="bmsg" class="msg"></div>
+      </form>
     </section>
   </div>
+
+  <footer>© আপনার ওয়েবসাইটের নাম · <a href="#admin" id="adminLink">অ্যাডমিন</a></footer>
 </div>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, doc, serverTimestamp, query, orderBy, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-// ====== এখানে আপনার Firebase কনফিগ বসান ======
 const firebaseConfig = {
   apiKey: "AIzaSyCfdjj4vXY0wXvRw7U0PFTeLrypFu-K9UU",
   authDomain: "bey-480c8.firebaseapp.com",
@@ -177,37 +311,157 @@ const firebaseConfig = {
   messagingSenderId: "839833735858",
   appId: "1:839833735858:web:6f992a85e99169a152afab"
 };
-// ===============================================
+// ====== এখানে অ্যাডমিনের ইমেইল বসান (Rules এর ইমেইলের সাথে মিলতে হবে) ======
+const ADMIN_EMAIL = "admin@example.com";
+const MIN_WITHDRAW = 50;
+// ======================================================================
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app), db = getFirestore(app);
 const $ = id => document.getElementById(id);
 const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
+const tk = n => "৳ " + bn(Number(n).toLocaleString("en-US"));
 function el(tag, cls, text){ const e = document.createElement(tag); if(cls) e.className = cls; if(text!==undefined) e.textContent = text; return e; }
+const ts = o => o.createdAt?.toDate ? o.createdAt.toDate() : new Date(0);
 
-let products = [], orders = [], selected = null, editingId = null, user = null, adminUnsubs = [];
+const PRESETS = [
+  {id:"sunset", name:"সানসেট", css:"linear-gradient(135deg,#ff3d94,#ff9a3d)"},
+  {id:"ocean",  name:"সাগর",   css:"linear-gradient(135deg,#1fb6ff,#5b3bff)"},
+  {id:"forest", name:"বন",     css:"linear-gradient(135deg,#12c98d,#0b6e8a)"},
+  {id:"night",  name:"রাত",    css:"linear-gradient(135deg,#2b1055,#7597de)"},
+  {id:"rose",   name:"গোলাপ",  css:"linear-gradient(135deg,#f857a6,#ff5858)"},
+  {id:"gold",   name:"সোনালি", css:"linear-gradient(135deg,#f7971e,#ffd200)"}
+];
+const DEFAULT_BANNER = {enabled:true, preset:"sunset", imageUrl:"", title:"আপনার অ্যাকাউন্ট দিন, টাকা নিন", subtitle:"অ্যাকাউন্ট জমা দিলেই ব্যালেন্সে টাকা যোগ হবে, তারপর বিকাশ/নগদে উইথড্র করুন।"};
 
-/* ---------- পেজ বদল (#admin) ---------- */
+let products = [], selected = null, editingId = null, user = null, isAdmin = false;
+let mySubs = [], myWds = [], allSubs = [], allWds = [];
+let banner = {...DEFAULT_BANNER}, bDraft = {...DEFAULT_BANNER};
+let cTab = "sell", authMode = "login", showAuth = false, unsubs = [], shownBal = 0;
+
+/* ---------- রুট ---------- */
 function route(){
-  const isAdmin = location.hash === "#admin";
-  $("site").hidden = isAdmin;
-  $("loginBox").hidden = !(isAdmin && !user);
-  $("admin").hidden = !(isAdmin && user);
+  const adm = location.hash === "#admin";
+  $("site").hidden = adm;
+  $("admin").hidden = !(adm && isAdmin);
+  $("adminLink").textContent = adm ? "← ওয়েবসাইট" : "অ্যাডমিন";
+  $("adminLink").href = adm ? "#" : "#admin";
+  $("authBox").hidden = !(showAuth && !user) && !(adm && !user);
+  if(adm && user && !isAdmin){ alert("এই অ্যাকাউন্টে অ্যাডমিন অনুমতি নেই।"); location.hash = ""; }
+  if(adm && !user){ showAuth = true; $("authBox").hidden = false; }
 }
 window.addEventListener("hashchange", route);
 
-onAuthStateChanged(auth, u => {
-  user = u;
-  adminUnsubs.forEach(f => f()); adminUnsubs = [];
-  if(u){
-    adminUnsubs.push(onSnapshot(query(collection(db,"submissions"), orderBy("createdAt","desc")),
-      s => { orders = s.docs.map(d => ({id:d.id,...d.data()})); renderOrders(); },
-      err => alert("লোড হয়নি (শুধু অ্যাডমিন দেখতে পারবে): " + err.code)));
-  }
-  route();
-});
+/* ---------- ব্যানার ---------- */
+function bannerStyle(b){
+  if(b.imageUrl && /^https:\/\//i.test(b.imageUrl)) return `url("${encodeURI(b.imageUrl)}")`;
+  return (PRESETS.find(p => p.id === b.preset) || PRESETS[0]).css;
+}
+function paintBanner(node, t, s, b){
+  node.style.backgroundImage = bannerStyle(b);
+  t.textContent = b.title || ""; s.textContent = b.subtitle || "";
+}
+onSnapshot(doc(db,"settings","banner"), s => {
+  banner = s.exists() ? {...DEFAULT_BANNER, ...s.data()} : {...DEFAULT_BANNER};
+  bDraft = {...banner};
+  $("banner").hidden = banner.enabled === false;
+  paintBanner($("banner"), $("bTitle"), $("bSub"), banner);
+  renderBannerAdmin();
+}, () => { $("banner").hidden = false; paintBanner($("banner"), $("bTitle"), $("bSub"), DEFAULT_BANNER); });
 
-/* ---------- কাস্টমার: পণ্য তালিকা ---------- */
+/* ---------- লগইন ---------- */
+onAuthStateChanged(auth, u => {
+  user = u; isAdmin = !!u && u.email === ADMIN_EMAIL;
+  unsubs.forEach(f => f()); unsubs = [];
+  mySubs = myWds = allSubs = allWds = [];
+  if(u){
+    showAuth = false;
+    unsubs.push(onSnapshot(query(collection(db,"submissions"), where("uid","==",u.uid)), s => { mySubs = s.docs.map(d => ({id:d.id,...d.data()})); renderCustomer(); }));
+    unsubs.push(onSnapshot(query(collection(db,"withdrawals"), where("uid","==",u.uid)), s => { myWds = s.docs.map(d => ({id:d.id,...d.data()})); renderCustomer(); }));
+    if(isAdmin){
+      unsubs.push(onSnapshot(query(collection(db,"submissions"), orderBy("createdAt","desc")), s => { allSubs = s.docs.map(d => ({id:d.id,...d.data()})); renderSubs(); }));
+      unsubs.push(onSnapshot(query(collection(db,"withdrawals"), orderBy("createdAt","desc")), s => { allWds = s.docs.map(d => ({id:d.id,...d.data()})); renderWds(); }));
+    }
+  }
+  renderCustomer(); renderSubs(); renderWds(); route();
+});
+const authErr = c => ({"auth/invalid-credential":"ইমেইল বা পাসওয়ার্ড ভুল।","auth/email-already-in-use":"এই ইমেইলে আগেই অ্যাকাউন্ট আছে।","auth/weak-password":"পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের দিন।","auth/invalid-email":"ইমেইল ঠিক নেই।","auth/too-many-requests":"অনেকবার চেষ্টা হয়েছে, একটু পরে আবার করুন।"}[c] || "সমস্যা হয়েছে, আবার চেষ্টা করুন। (" + c + ")");
+$("af").addEventListener("submit", async e => {
+  e.preventDefault(); const m = $("amsg"); m.className = "msg";
+  try{
+    if(authMode === "login") await signInWithEmailAndPassword(auth, $("aem").value.trim(), $("apass").value);
+    else await createUserWithEmailAndPassword(auth, $("aem").value.trim(), $("apass").value);
+    $("af").reset();
+  }catch(err){ m.className = "msg err"; m.textContent = authErr(err.code); }
+});
+$("switchAuth").onclick = e => {
+  e.preventDefault(); authMode = authMode === "login" ? "register" : "login";
+  const l = authMode === "login";
+  $("authTitle").textContent = l ? "লগইন করুন" : "নতুন অ্যাকাউন্ট খুলুন";
+  $("abtn").textContent = l ? "লগইন" : "অ্যাকাউন্ট খুলুন";
+  $("switchAuth").textContent = l ? "নতুন অ্যাকাউন্ট খুলুন" : "আগে থেকেই অ্যাকাউন্ট আছে? লগইন করুন";
+};
+$("loginBtn").onclick = () => { showAuth = true; route(); $("authBox").scrollIntoView({behavior:"smooth"}); };
+$("logoutBtn").onclick = () => { signOut(auth); location.hash = ""; };
+
+/* ---------- ব্যালেন্স ---------- */
+function balance(){
+  const plus = mySubs.filter(s => s.status === "credited" || s.status === "verified").reduce((a,s) => a + Number(s.price||0), 0);
+  const minus = myWds.filter(w => w.status === "pending" || w.status === "paid").reduce((a,w) => a + Number(w.amount||0), 0);
+  return plus - minus;
+}
+function countTo(node, to){
+  const from = shownBal, t0 = performance.now(), d = 700;
+  if(matchMedia("(prefers-reduced-motion:reduce)").matches){ node.textContent = tk(to); shownBal = to; return; }
+  (function step(t){
+    const k = Math.min(1,(t-t0)/d), v = Math.round(from + (to-from)*(1-Math.pow(1-k,3)));
+    node.textContent = tk(v); if(k<1) requestAnimationFrame(step); else shownBal = to;
+  })(t0);
+}
+
+/* ---------- কাস্টমার রেন্ডার ---------- */
+document.querySelectorAll("#ctabs .tab").forEach(t => t.onclick = () => setTab(t.dataset.p));
+function setTab(p){
+  cTab = p;
+  if(!user && p !== "sell"){ showAuth = true; }
+  renderCustomer(); route();
+}
+$("toWd").onclick = () => setTab("wd");
+$("toSell").onclick = () => setTab("sell");
+
+function renderCustomer(){
+  document.querySelectorAll("#ctabs .tab").forEach(t => t.classList.toggle("on", t.dataset.p === cTab));
+  const guestBlock = !user && cTab !== "sell";
+  $("p-sell").hidden = cTab !== "sell";
+  $("p-bal").hidden = guestBlock || cTab !== "bal";
+  $("p-wd").hidden = guestBlock || cTab !== "wd";
+  $("p-his").hidden = guestBlock || cTab !== "his";
+  $("loginBtn").hidden = !!user; $("logoutBtn").hidden = !user; $("balChip").hidden = !user;
+  if(!user) return;
+  const b = balance();
+  $("balChipV").textContent = tk(b);
+  countTo($("balBig"), b);
+  $("wdBal").textContent = tk(b); $("wdMin").textContent = tk(MIN_WITHDRAW);
+  $("balBar").style.width = Math.min(100, Math.max(0, b / MIN_WITHDRAW * 100)) + "%";
+  $("balHint").textContent = b >= MIN_WITHDRAW ? "আপনি এখন উইথড্র করতে পারবেন।" : "উইথড্র করতে আর " + tk(MIN_WITHDRAW - b) + " দরকার।";
+  renderHistory();
+}
+function renderHistory(){
+  const box = $("hlist"); box.replaceChildren();
+  const rows = [
+    ...mySubs.map(s => ({t:ts(s), title:s.productName + " জমা", amt:"+ " + tk(s.price), cls:"plus", st:s.status, stt:{credited:"যোগ হয়েছে",verified:"যাচাই হয়েছে",rejected:"বাতিল"}[s.status]})),
+    ...myWds.map(w => ({t:ts(w), title:(w.method==="Nagad"?"নগদ":"বিকাশ") + " উইথড্র · " + w.number, amt:"− " + tk(w.amount), cls:"minus", st:w.status, stt:{pending:"পেন্ডিং",paid:"টাকা পাঠানো হয়েছে",rejected:"বাতিল, ফেরত"}[w.status]}))
+  ].sort((a,b) => b.t - a.t);
+  if(!rows.length){ box.append(el("div","empty","এখনো কোনো লেনদেন নেই।")); return; }
+  rows.forEach(r => {
+    const it = el("div","item"), l = el("div");
+    l.append(el("b",null,r.title), el("div","note", r.t.getTime() ? r.t.toLocaleString("bn-BD") : "—"));
+    const rr = el("div","row"); rr.append(el("span",r.cls,r.amt), el("span","tag t-"+r.st, r.stt||r.st));
+    it.append(l,rr); box.append(it);
+  });
+}
+
+/* ---------- প্রোডাক্ট তালিকা ---------- */
 onSnapshot(collection(db,"products"), s => {
   products = s.docs.map(d => ({id:d.id,...d.data()}));
   renderSite(); renderProducts();
@@ -218,13 +472,13 @@ function renderSite(){
   const act = products.filter(p => p.active !== false).sort((a,b) => (a.name||"").localeCompare(b.name||""));
   if(!act.length){ box.append(el("div","empty","এই মুহূর্তে কোনো অ্যাকাউন্ট কেনা হচ্ছে না। পরে আবার দেখুন।")); return; }
   act.forEach(p => {
-    const b = el("button","product"); b.type = "button";
+    const b = el("button","product glass"); b.type = "button";
     if(selected && selected.id === p.id) b.classList.add("sel");
-    b.append(el("b",null,p.name), el("div","price","৳ " + bn(p.price)));
+    b.append(el("b",null,p.name), el("div","price",tk(p.price)));
     b.onclick = () => {
       selected = p; renderSite();
       $("formBox").hidden = false;
-      $("fTitle").textContent = p.name + " — ৳ " + bn(p.price);
+      $("fTitle").textContent = p.name + " — " + tk(p.price);
       $("fHow").textContent = p.instructions || "কোনো বিশেষ নিয়ম নেই।";
       $("msg").className = "msg";
       $("formBox").scrollIntoView({behavior:"smooth"});
@@ -236,43 +490,130 @@ function renderSite(){
 $("f").addEventListener("submit", async e => {
   e.preventDefault();
   const msg = $("msg"), btn = $("btn");
-  const num = $("num").value.trim().replace(/\s|-/g,"");
-  if(!/^01[3-9]\d{8}$/.test(num)){ msg.className = "msg err"; msg.textContent = "সঠিক ১১ সংখ্যার নম্বর দিন (যেমন 01712345678)।"; return; }
+  if(!user){ showAuth = true; route(); msg.className = "msg err"; msg.textContent = "আগে লগইন করুন।"; return; }
   btn.disabled = true; btn.textContent = "জমা হচ্ছে…";
   try{
     await addDoc(collection(db,"submissions"), {
+      uid: user.uid, email: user.email,
       productId: selected.id, productName: selected.name, price: Number(selected.price),
       accountId: $("aid").value.trim(), accountPassword: $("apw").value,
-      payMethod: document.querySelector('input[name="m"]:checked').value,
-      payNumber: num, status: "pending", createdAt: serverTimestamp()
+      status: "credited", createdAt: serverTimestamp()
     });
-    msg.className = "msg ok"; msg.textContent = "জমা হয়েছে। যাচাইয়ের পর আপনার নম্বরে টাকা পাঠানো হবে।";
+    msg.className = "msg ok"; msg.textContent = "জমা হয়েছে। " + tk(selected.price) + " আপনার ব্যালেন্সে যোগ হয়েছে।";
     $("f").reset();
   }catch(err){ msg.className = "msg err"; msg.textContent = "জমা দেওয়া যায়নি, আবার চেষ্টা করুন। (" + err.code + ")"; }
   btn.disabled = false; btn.textContent = "জমা দিন";
 });
 
-/* ---------- অ্যাডমিন: লগইন ---------- */
-$("lf").addEventListener("submit", async e => {
-  e.preventDefault(); $("lerr").textContent = "";
-  try{ await signInWithEmailAndPassword(auth, $("em").value, $("pw").value); }
-  catch{ $("lerr").textContent = "ইমেইল বা পাসওয়ার্ড ভুল।"; }
-});
-$("out").onclick = () => signOut(auth);
-document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
-  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
-  $("orders").hidden = t.dataset.t !== "orders";
-  $("products").hidden = t.dataset.t !== "products";
+/* ---------- উইথড্র ---------- */
+$("wf").addEventListener("submit", async e => {
+  e.preventDefault();
+  const m = $("wmsg"), btn = $("wbtn");
+  const amt = Math.floor(Number($("wamt").value));
+  const num = $("wnum").value.trim().replace(/\s|-/g,"");
+  const err = t => { m.className = "msg err"; m.textContent = t; };
+  if(!/^01[3-9]\d{8}$/.test(num)) return err("সঠিক ১১ সংখ্যার নম্বর দিন (যেমন 01712345678)।");
+  if(!(amt >= MIN_WITHDRAW)) return err("সর্বনিম্ন উইথড্র " + tk(MIN_WITHDRAW) + "।");
+  if(amt > balance()) return err("ব্যালেন্সে এত টাকা নেই।");
+  btn.disabled = true; btn.textContent = "পাঠানো হচ্ছে…";
+  try{
+    await addDoc(collection(db,"withdrawals"), {
+      uid: user.uid, email: user.email, amount: amt,
+      method: document.querySelector('input[name="wm"]:checked').value,
+      number: num, status: "pending", createdAt: serverTimestamp()
+    });
+    m.className = "msg ok"; m.textContent = "রিকোয়েস্ট জমা হয়েছে। যাচাইয়ের পর " + tk(amt) + " আপনার নম্বরে পাঠানো হবে।";
+    $("wf").reset();
+  }catch(x){ err("রিকোয়েস্ট যায়নি, আবার চেষ্টা করুন। (" + x.code + ")"); }
+  btn.disabled = false; btn.textContent = "উইথড্র রিকোয়েস্ট দিন";
 });
 
-/* ---------- অ্যাডমিন: অ্যাকাউন্টের ধরন ---------- */
+/* ================= অ্যাডমিন ================= */
+document.querySelectorAll("#atabs .tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll("#atabs .tab").forEach(x => x.classList.toggle("on", x === t));
+  ["subs","wds","products","banner"].forEach(k => $("a-"+k).hidden = t.dataset.t !== k);
+});
+function copyBtn(text){
+  const b = el("button","btn o sm","কপি");
+  b.onclick = async () => { try{ await navigator.clipboard.writeText(text); b.textContent="✓"; setTimeout(()=>b.textContent="কপি",1000); }catch{ prompt("কপি করুন:", text); } };
+  return b;
+}
+function kv(box,k,v,copy){
+  box.append(el("span",null,k));
+  const s = el("span"); s.append(el("code",null,v));
+  if(copy) s.append(document.createTextNode(" "), copyBtn(v));
+  box.append(s);
+}
+
+/* জমা অ্যাকাউন্ট */
+$("sflt").onchange = renderSubs;
+function renderSubs(){
+  const box = $("slist"); box.replaceChildren();
+  if(!isAdmin) return;
+  const f = $("sflt").value, list = allSubs.filter(o => f==="all" || o.status===f);
+  if(!list.length){ box.append(el("div","empty","কিছু নেই।")); return; }
+  const stT = {credited:"ব্যালেন্সে যোগ হয়েছে",verified:"যাচাই হয়েছে",rejected:"বাতিল"};
+  list.forEach(o => {
+    const c = el("div","glass panel"); c.style.marginTop = "0"; c.style.marginBottom = "12px";
+    const top = el("div","row"); top.style.justifyContent = "space-between";
+    top.append(el("b",null,o.productName + " — " + tk(o.price)), el("span","tag t-"+o.status, stT[o.status]||o.status));
+    const g = el("div","kv");
+    kv(g,"কাস্টমার",o.email||"—",false);
+    kv(g,"আইডি",o.accountId,true);
+    kv(g,"পাসওয়ার্ড",o.accountPassword,true);
+    kv(g,"সময়", o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString("bn-BD") : "—", false);
+    const act = el("div","row");
+    if(o.status === "credited"){
+      const ok = el("button","btn g sm","যাচাই হয়েছে"); ok.onclick = () => updateDoc(doc(db,"submissions",o.id), {status:"verified"});
+      act.append(ok);
+    }
+    if(o.status !== "rejected"){
+      const no = el("button","btn r sm","বাতিল (ব্যালেন্স কাটুন)");
+      no.onclick = () => { if(confirm("বাতিল করলে কাস্টমারের ব্যালেন্স থেকে " + tk(o.price) + " কাটা যাবে। নিশ্চিত?")) updateDoc(doc(db,"submissions",o.id), {status:"rejected"}); };
+      act.append(no);
+    }
+    const dl = el("button","btn o sm","মুছুন");
+    dl.onclick = () => { if(confirm("এন্ট্রি মুছলে (বাতিল না থাকলে) কাস্টমারের ব্যালেন্সও কমে যাবে। নিশ্চিত?")) deleteDoc(doc(db,"submissions",o.id)); };
+    act.append(dl);
+    c.append(top,g,act); box.append(c);
+  });
+}
+
+/* উইথড্র রিকোয়েস্ট */
+$("wflt").onchange = renderWds;
+function renderWds(){
+  $("wc").textContent = bn(allWds.filter(w => w.status === "pending").length);
+  const box = $("wlist"); box.replaceChildren();
+  if(!isAdmin) return;
+  const f = $("wflt").value, list = allWds.filter(o => f==="all" || o.status===f);
+  if(!list.length){ box.append(el("div","empty","কিছু নেই।")); return; }
+  const stT = {pending:"পেন্ডিং",paid:"টাকা দেওয়া হয়েছে",rejected:"বাতিল"};
+  list.forEach(o => {
+    const c = el("div","glass panel"); c.style.marginTop = "0"; c.style.marginBottom = "12px";
+    const top = el("div","row"); top.style.justifyContent = "space-between";
+    top.append(el("b",null,tk(o.amount) + " · " + (o.method==="Nagad"?"নগদ":"বিকাশ")), el("span","tag t-"+o.status, stT[o.status]||o.status));
+    const g = el("div","kv");
+    kv(g,"কাস্টমার",o.email||"—",false);
+    kv(g,o.method==="Nagad"?"নগদ নম্বর":"বিকাশ নম্বর",o.number,true);
+    kv(g,"সময়", o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString("bn-BD") : "—", false);
+    const act = el("div","row");
+    if(o.status === "pending"){
+      const ok = el("button","btn g sm","টাকা দিয়েছি (Paid)"); ok.onclick = () => updateDoc(doc(db,"withdrawals",o.id), {status:"paid", paidAt:serverTimestamp()});
+      const no = el("button","btn r sm","বাতিল (ব্যালেন্স ফেরত)"); no.onclick = () => updateDoc(doc(db,"withdrawals",o.id), {status:"rejected"});
+      act.append(ok,no);
+    }
+    c.append(top,g,act); box.append(c);
+  });
+}
+
+/* অ্যাকাউন্টের ধরন */
 function renderProducts(){
   const box = $("plist"); box.replaceChildren();
   if(!products.length){ box.append(el("div",null,"এখনো কিছু যোগ করা হয়নি।")); return; }
   products.forEach(p => {
     const it = el("div","item");
     const left = el("div");
-    left.append(el("b",null,p.name + " — ৳ " + bn(p.price)), document.createTextNode(" "),
+    left.append(el("b",null,p.name + " — " + tk(p.price)), document.createTextNode(" "),
       el("span","tag " + (p.active===false?"t-off":"t-paid"), p.active===false?"বন্ধ":"চালু"));
     const right = el("div","row");
     const ed = el("button","btn o sm","এডিট"); ed.onclick = () => {
@@ -302,47 +643,37 @@ $("pf").addEventListener("submit", async e => {
   }catch(err){ alert("সেভ হয়নি: " + err.code); }
 });
 
-/* ---------- অ্যাডমিন: জমা আসা অ্যাকাউন্ট ---------- */
-$("flt").onchange = renderOrders;
-const stText = {pending:"পেন্ডিং", paid:"টাকা দেওয়া হয়েছে", rejected:"বাতিল"};
-function copyBtn(text){
-  const b = el("button","btn o sm","কপি");
-  b.onclick = async () => { try{ await navigator.clipboard.writeText(text); b.textContent="✓"; setTimeout(()=>b.textContent="কপি",1000); }catch{ prompt("কপি করুন:", text); } };
-  return b;
-}
-function kv(box,k,v,copy){
-  box.append(el("span",null,k));
-  const s = el("span"); s.append(el("code",null,v));
-  if(copy) s.append(document.createTextNode(" "), copyBtn(v));
-  box.append(s);
-}
-function renderOrders(){
-  $("pc").textContent = bn(orders.filter(o => o.status==="pending").length);
-  const f = $("flt").value, box = $("olist"); box.replaceChildren();
-  const list = orders.filter(o => f==="all" || o.status===f);
-  if(!list.length){ box.append(el("div","card","কিছু নেই।")); return; }
-  list.forEach(o => {
-    const c = el("div","card");
-    const top = el("div","row"); top.style.justifyContent = "space-between";
-    top.append(el("b",null,o.productName + " — ৳ " + bn(o.price)), el("span","tag t-"+o.status, stText[o.status]||o.status));
-    const g = el("div","kv");
-    kv(g,"আইডি",o.accountId,true);
-    kv(g,"পাসওয়ার্ড",o.accountPassword,true);
-    kv(g,o.payMethod==="Nagad"?"নগদ নম্বর":"বিকাশ নম্বর",o.payNumber,true);
-    kv(g,"সময়", o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString("bn-BD") : "—", false);
-    const act = el("div","row");
-    if(o.status==="pending"){
-      const ok = el("button","btn g sm","টাকা দিয়েছি (Paid)"); ok.onclick = () => updateDoc(doc(db,"submissions",o.id), {status:"paid", paidAt:serverTimestamp()});
-      const no = el("button","btn r sm","বাতিল"); no.onclick = () => updateDoc(doc(db,"submissions",o.id), {status:"rejected"});
-      act.append(ok,no);
-    }
-    const dl = el("button","btn o sm","মুছুন");
-    dl.onclick = () => { if(confirm("এই এন্ট্রি মুছে ফেলবেন?")) deleteDoc(doc(db,"submissions",o.id)); };
-    act.append(dl);
-    c.append(top,g,act); box.append(c);
+/* ব্যানার (অ্যাডমিন) */
+function renderBannerAdmin(){
+  const sw = $("swatches"); sw.replaceChildren();
+  PRESETS.forEach(p => {
+    const b = el("button","sw" + (bDraft.preset === p.id ? " on" : ""), p.name);
+    b.type = "button"; b.style.background = p.css;
+    b.onclick = () => { bDraft.preset = p.id; bDraft.imageUrl = ""; $("bimg").value = ""; renderBannerAdmin(); };
+    sw.append(b);
   });
+  $("btt").value = bDraft.title || ""; $("bst").value = bDraft.subtitle || "";
+  $("bimg").value = bDraft.imageUrl || ""; $("ben").checked = bDraft.enabled !== false;
+  previewBanner();
 }
+function previewBanner(){
+  paintBanner($("bPrev"), $("bpT"), $("bpS"), bDraft);
+  $("bPrev").style.opacity = bDraft.enabled === false ? ".4" : "1";
+}
+$("btt").oninput = e => { bDraft.title = e.target.value; previewBanner(); };
+$("bst").oninput = e => { bDraft.subtitle = e.target.value; previewBanner(); };
+$("bimg").oninput = e => { bDraft.imageUrl = e.target.value.trim(); previewBanner(); };
+$("ben").onchange = e => { bDraft.enabled = e.target.checked; previewBanner(); };
+$("bf").addEventListener("submit", async e => {
+  e.preventDefault(); const m = $("bmsg");
+  if(bDraft.imageUrl && !/^https:\/\//i.test(bDraft.imageUrl)){ m.className = "msg err"; m.textContent = "ছবির লিংক https:// দিয়ে শুরু হতে হবে।"; return; }
+  try{
+    await setDoc(doc(db,"settings","banner"), {enabled:bDraft.enabled!==false, preset:bDraft.preset, imageUrl:bDraft.imageUrl||"", title:bDraft.title||"", subtitle:bDraft.subtitle||""});
+    m.className = "msg ok"; m.textContent = "ব্যানার সেভ হয়েছে।";
+  }catch(err){ m.className = "msg err"; m.textContent = "সেভ হয়নি: " + err.code; }
+});
 
+renderBannerAdmin();
 route();
 </script>
 </body>
